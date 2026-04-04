@@ -39,19 +39,21 @@
 # -----------------------------------------------------------
 
 """
-    hamiltonian(x, p::BatteryParams)
+    hamiltonian(x, p::BatteryParams; ocv_fn=ocv)
 
 Stored energy H [J] of the PH system at state `x = [q, q₁, q₂]`.
 
-The chemical part is evaluated by numerical integration of OCV(SoC).
+The chemical part is evaluated by numerical integration of `ocv_fn(SoC)·Q_nom`
+from 0 to SoC.  Defaults to [`ocv`](@ref); pass [`ocv_lfp`](@ref) for an LFP
+open-circuit curve with the same RC model.
 """
-function hamiltonian(x::AbstractVector, p::BatteryParams)
+function hamiltonian(x::AbstractVector, p::BatteryParams; ocv_fn=ocv)
     q, q1, q2 = x[1], x[2], x[3]
     SoC = q / p.Q_nom
     T   = p.T
 
     # Chemical / open-circuit energy: ∫₀^SoC OCV(s)·Q_nom ds
-    H_chem, _ = quadgk(s -> ocv(s) * p.Q_nom, 0.0, clamp(SoC, 0.0, 1.0);
+    H_chem, _ = quadgk(s -> ocv_fn(s) * p.Q_nom, 0.0, clamp(SoC, 0.0, 1.0);
                        rtol=1e-6)
 
     # Electrostatic energy stored in RC capacitors
@@ -67,18 +69,18 @@ end
 # -----------------------------------------------------------
 
 """
-    grad_hamiltonian(x, p::BatteryParams) -> (e_q, V₁, V₂)
+    grad_hamiltonian(x, p::BatteryParams; ocv_fn=ocv) -> (e_q, V₁, V₂)
 
 Effort variables (co-energy gradient) for state `x = [q, q₁, q₂]`.
 
-Returns a 3-tuple: `(OCV, V₁, V₂)`.
+Returns a 3-tuple: `(OCV(SoC), V₁, V₂)`.  Use `ocv_fn=ocv_lfp` for LFP chemistry.
 """
-function grad_hamiltonian(x::AbstractVector, p::BatteryParams)
+function grad_hamiltonian(x::AbstractVector, p::BatteryParams; ocv_fn=ocv)
     q, q1, q2 = x[1], x[2], x[3]
     SoC = q / p.Q_nom
     T   = p.T
 
-    e_q  = ocv(SoC)            # ∂H/∂q  = OCV(SoC)
+    e_q  = ocv_fn(SoC)         # ∂H/∂q  = OCV(SoC)
     V1   = q1 / C1(SoC, T)    # ∂H/∂q₁ = V₁
     V2   = q2 / C2(SoC, T)    # ∂H/∂q₂ = V₂
 
@@ -119,17 +121,17 @@ end
 # -----------------------------------------------------------
 
 """
-    terminal_voltage(x, I, p::BatteryParams) -> V_t [V]
+    terminal_voltage(x, I, p::BatteryParams; ocv_fn=ocv) -> V_t [V]
 
 Terminal voltage [V] of the cell.
 
     V_t = OCV(SoC) − V₁ − V₂ − R₀(SoC,T) · I
 
-Positive `I` = discharge convention.
+Positive `I` = discharge convention.  Pass `ocv_fn=ocv_lfp` for LFP OCV.
 """
-function terminal_voltage(x::AbstractVector, I::Real, p::BatteryParams)
+function terminal_voltage(x::AbstractVector, I::Real, p::BatteryParams; ocv_fn=ocv)
     SoC = clamp(x[1] / p.Q_nom, 0.0, 1.0)
-    e_q, V1, V2 = grad_hamiltonian(x, p)
+    e_q, V1, V2 = grad_hamiltonian(x, p; ocv_fn=ocv_fn)
     r0 = R0(SoC, p.T)
     return e_q - V1 - V2 - r0 * I
 end
@@ -147,15 +149,19 @@ In-place ODE function compatible with OrdinaryDiffEq.jl.
 - `params  :: BatteryParams`
 - `current :: Function`  — `I(t)` returning discharge current [A]
 
+Optional:
+- `ocv_fn` — open-circuit voltage `SoC -> V` (defaults to [`ocv`](@ref); use [`ocv_lfp`](@ref) for LFP).
+
 State layout: `x = [q, q₁, q₂]`.
 """
 function battery_ode!(dx::AbstractVector, x::AbstractVector, p, t::Real)
     bp  = p.params
     I   = p.current(t)
+    ocv_fn = get(p, :ocv_fn, ocv)
 
     _, R, g = ph_matrices(x, bp)
 
-    e = collect(grad_hamiltonian(x, bp))   # [OCV, V₁, V₂]
+    e = collect(grad_hamiltonian(x, bp; ocv_fn=ocv_fn))   # [OCV, V₁, V₂]
 
     # ẋ = −R·e + g·I    (J = 0)
     dx .= -R * e .+ g .* I
@@ -249,9 +255,9 @@ voltage `Vt` [V].
 
 Positive `I` = discharge convention (consistent with `terminal_voltage`).
 """
-function battery_current(x::AbstractVector, Vt::Real, p::BatteryParams)
+function battery_current(x::AbstractVector, Vt::Real, p::BatteryParams; ocv_fn=ocv)
     SoC    = clamp(x[1] / p.Q_nom, 0.0, 1.0)
-    e_q, V1, V2 = grad_hamiltonian(x, p)
+    e_q, V1, V2 = grad_hamiltonian(x, p; ocv_fn=ocv_fn)
     r0 = R0(SoC, p.T)
     return (e_q - V1 - V2 - Vt) / r0
 end
@@ -270,6 +276,9 @@ compatible with OrdinaryDiffEq.jl.
 - `params  :: BatteryParams`
 - `voltage :: Function`  — `V_t(t)` returning terminal voltage [V]
 
+Optional:
+- `ocv_fn` — same as for [`battery_ode!`](@ref).
+
 State layout: `x = [q, q₁, q₂]`.
 
 The dynamics follow `ẋ = −R_v·e + g_v·V_t` where `R_v` and `g_v`
@@ -278,9 +287,10 @@ are the voltage-input PH matrices (see [`ph_matrices_voltage`](@ref)).
 function battery_ode_voltage!(dx::AbstractVector, x::AbstractVector, p, t::Real)
     bp = p.params
     Vt = p.voltage(t)
+    ocv_fn = get(p, :ocv_fn, ocv)
 
     _, R_v, g_v, _ = ph_matrices_voltage(x, bp)
-    e = collect(grad_hamiltonian(x, bp))   # [OCV, V₁, V₂]
+    e = collect(grad_hamiltonian(x, bp; ocv_fn=ocv_fn))   # [OCV, V₁, V₂]
 
     # ẋ = −R_v·e + g_v·V_t    (J_v = 0)
     dx .= -R_v * e .+ g_v .* Vt

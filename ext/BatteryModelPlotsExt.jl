@@ -89,6 +89,7 @@ function BatteryModel_PH.plot_ocv(; n=200)
 
     pOCV = plot(z, ocv.(z); ylabel="OCV [V]", xlabel="SoC",
                 label="NMC/graphite", lw=2, legend=:bottomright)
+    plot!(pOCV, z, ocv_lfp.(z); label="LFP/graphite", lw=2, ls=:dash)
 
     pR = plot(; ylabel="Resistance [mΩ]", xlabel="SoC")
     for (T, lb, ls_) in zip(Ts, labels, ls)

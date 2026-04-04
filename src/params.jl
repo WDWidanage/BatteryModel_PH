@@ -74,6 +74,55 @@ function ocv(SoC::Real)
 end
 
 # -----------------------------------------------------------
+#  OCV_LFP(SoC)  —  valid for SoC ∈ [0, 1]
+# -----------------------------------------------------------
+# Sigmoid-based fit for LiFePO₄/graphite (LFP) chemistry.
+# Captures the wide flat plateau (~3.3 V) and staging transitions
+# characteristic of LFP cells.
+#
+#   OCV(z) = K₀ + Σᵢ Kᵢ σ(αᵢ, βᵢ, z) + K₅·z
+#   σ(α,β,z) = 1 / (1 + exp(α·(z − β)))
+#
+# Source: Weng, C., Sun, J. & Peng, H. (2014) "A Unified
+#         Open-Circuit-Voltage Model of Lithium-Ion Batteries
+#         for State-of-Charge Estimation and State-of-Health
+#         Monitoring", J. Power Sources 258, pp. 228–237.
+#         Table 3 — Model #6, A123 APR18650M1A LFP cell.
+#
+const _LFP_K0 =  3.4002
+const _LFP_K1 =  0.0080
+const _LFP_K2 =  0.0785
+const _LFP_K3 = -0.2150
+const _LFP_K4 = -1.3032
+const _LFP_K5 =  0.0891
+const _LFP_α1 = -14.0
+const _LFP_α2 = -18.0
+const _LFP_α3 =  28.0
+const _LFP_α4 =  40.0
+const _LFP_β1 =  0.50
+const _LFP_β2 =  0.19
+
+"""
+    ocv_lfp(SoC)
+
+Open-circuit voltage [V] as a function of state of charge SoC ∈ [0,1].
+Sigmoid-based fit for LiFePO₄/graphite (LFP) chemistry (Weng et al. 2014).
+
+The model uses four sigmoids to capture the staging transitions at the
+graphite anode and the characteristic wide flat plateau (~3.3 V) of LFP
+cells.  Fitted to A123 APR18650M1A data.
+"""
+function ocv_lfp(SoC::Real)
+    z = clamp(float(SoC), 0.0, 1.0)
+    return _LFP_K0 +
+           _LFP_K1 / (1.0 + exp(_LFP_α1 * (z - _LFP_β1))) +
+           _LFP_K2 / (1.0 + exp(_LFP_α2 * (z - _LFP_β2))) +
+           _LFP_K3 / (1.0 + exp(_LFP_α3 * (z - 1.0))) +
+           _LFP_K4 / (1.0 + exp(_LFP_α4 * z)) +
+           _LFP_K5 * z
+end
+
+# -----------------------------------------------------------
 #  Arrhenius temperature scaling helper
 # -----------------------------------------------------------
 const _T_REF = 298.15   # 25 °C [K]

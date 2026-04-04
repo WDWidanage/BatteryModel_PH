@@ -34,15 +34,20 @@ module BatteryModel_PH
 
 using LinearAlgebra
 using QuadGK
+using ForwardDiff
+
 
 include("params.jl")
 include("ph_model.jl")
+include("ekf.jl")
 
 export BatteryParams, default_params
-export ocv, R0, R1, C1, R2, C2
+export ocv, ocv_lfp, R0, R1, C1, R2, C2
 export hamiltonian, grad_hamiltonian, ph_matrices
 export terminal_voltage, battery_ode!
 export ph_matrices_voltage, battery_current, battery_ode_voltage!
+export terminal_power, battery_dynamics
+export ekf_predict, ekf_update, run_ekf, EKFResult
 
 # Stubs — implemented in extensions when OrdinaryDiffEq / Plots are loaded
 function simulate end

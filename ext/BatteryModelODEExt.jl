@@ -20,12 +20,15 @@ Keyword arguments
 - `V1_0`     : initial voltage on RC₁ [V]         (default 0.0)
 - `V2_0`     : initial voltage on RC₂ [V]         (default 0.0)
 - `solver`   : OrdinaryDiffEq solver               (default `Rodas5P()` — stiff-safe)
+- `ocv_fn`   : `SoC -> V` open-circuit curve       (default [`ocv`](@ref); use [`ocv_lfp`](@ref) for LFP)
+- `Vt_low`, `Vt_high` : terminate if `V_t` leaves `[Vt_low, Vt_high]` (defaults 2.5 V, 4.25 V; e.g. 2.0–3.65 V for LFP)
 - `kwargs`   : forwarded to `solve()`
 
 Returns
 -------
 `ODESolution` — access with `.t`, `.u`.
-Use `terminal_voltage.(sol.u, current.(sol.t), Ref(p))` for V_t timeseries.
+For V_t, broadcast with the same chemistry, e.g.
+`terminal_voltage.(sol.u, current.(sol.t), Ref(p); ocv_fn=ocv_lfp)`.
 """
 function BatteryModel_PH.simulate(
     current,
@@ -35,6 +38,9 @@ function BatteryModel_PH.simulate(
     V1_0   = 0.0,
     V2_0   = 0.0,
     solver = Rodas5P(),
+    ocv_fn = ocv,
+    Vt_low = 2.5,
+    Vt_high = 4.25,
     kwargs...
 )
     q0  = SoC0 * p.Q_nom
@@ -42,16 +48,17 @@ function BatteryModel_PH.simulate(
     q2_0 = V2_0 * C2(SoC0, p.T)
     x0  = [q0, q1_0, q2_0]
 
-    prob_p = (params=p, current=current)
+    prob_p = (params=p, current=current, ocv_fn=ocv_fn, Vt_low=Vt_low, Vt_high=Vt_high)
 
     prob = ODEProblem(battery_ode!, x0, tspan, prob_p)
 
-    # Terminate if SoC hits 0 or 1, or V_t hits 2.5 V / 4.25 V
+    # Terminate if SoC hits 0 or 1, or V_t leaves [Vt_low, Vt_high]
     cutoff = ContinuousCallback(
         (x, t, integrator) -> begin
-            SoC = x[1] / integrator.p.params.Q_nom
-            Vt  = terminal_voltage(x, integrator.p.current(t), integrator.p.params)
-            min(SoC - 0.0, 1.0 - SoC, Vt - 2.5, 4.25 - Vt)
+            qp  = integrator.p
+            SoC = x[1] / qp.params.Q_nom
+            Vt  = terminal_voltage(x, qp.current(t), qp.params; ocv_fn=qp.ocv_fn)
+            min(SoC - 0.0, 1.0 - SoC, Vt - qp.Vt_low, qp.Vt_high - Vt)
         end,
         terminate!
     )
@@ -76,12 +83,13 @@ Keyword arguments
 - `V1_0`     : initial voltage on RC₁ [V]         (default 0.0)
 - `V2_0`     : initial voltage on RC₂ [V]         (default 0.0)
 - `solver`   : OrdinaryDiffEq solver               (default `Rodas5P()`)
+- `ocv_fn`   : `SoC -> V` open-circuit curve       (default [`ocv`](@ref); use [`ocv_lfp`](@ref) for LFP)
 - `kwargs`   : forwarded to `solve()`
 
 Returns
 -------
 `ODESolution` — access with `.t`, `.u`.
-Use `battery_current.(sol.u, voltage.(sol.t), Ref(p))` for current timeseries.
+Use `battery_current.(sol.u, voltage.(sol.t), Ref(p); ocv_fn=...)` for current timeseries.
 
 Port-Hamiltonian structure
 --------------------------
@@ -101,6 +109,7 @@ function BatteryModel_PH.simulate_voltage(
     V1_0   = 0.0,
     V2_0   = 0.0,
     solver = Rodas5P(),
+    ocv_fn = ocv,
     kwargs...
 )
     q0   = SoC0 * p.Q_nom
@@ -108,7 +117,7 @@ function BatteryModel_PH.simulate_voltage(
     q2_0 = V2_0 * C2(SoC0, p.T)
     x0   = [q0, q1_0, q2_0]
 
-    prob_p = (params=p, voltage=voltage)
+    prob_p = (params=p, voltage=voltage, ocv_fn=ocv_fn)
     prob   = ODEProblem(battery_ode_voltage!, x0, tspan, prob_p)
 
     # Terminate if SoC hits 0 or 1
