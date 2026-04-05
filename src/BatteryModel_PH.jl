@@ -46,8 +46,9 @@ export ocv, ocv_lfp, R0, R1, C1, R2, C2
 export hamiltonian, grad_hamiltonian, ph_matrices
 export terminal_voltage, battery_ode!
 export ph_matrices_voltage, battery_current, battery_ode_voltage!
-export terminal_power, battery_dynamics
+export terminal_power, battery_dynamics, battery_dynamics_voltage
 export ekf_predict, ekf_update, run_ekf, EKFResult
+export ekf_predict_voltage, run_ekf_voltage
 
 # Stubs — implemented in extensions when OrdinaryDiffEq / Plots are loaded
 function simulate end
